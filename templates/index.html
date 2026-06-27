@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<title>Финансовый трекер</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 20px; }
+  h1 { text-align: center; }
+  form { margin-bottom: 20px; }
+  input, select, button { margin: 5px; padding: 5px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+  th, td { border: 1px solid #ccc; padding: 8px; text-align: left; }
+  th { cursor: pointer; }
+  #analytics { margin-top: 20px; }
+  #analytics div { margin-bottom: 10px; }
+</style>
+</head>
+<body>
+
+<h1>Финансовый трекер</h1>
+
+<h2>Добавить запись</h2>
+<form id="addItemForm">
+  <label>Тип:
+    <select id="type" required>
+      <option value="income">Доход</option>
+      <option value="expense">Расход</option>
+    </select>
+  </label>
+  <label>Сумма:
+    <input type="number" id="amount" min="0" step="0.01" required />
+  </label>
+  <label>Категория:
+    <input type="text" id="category" required />
+  </label>
+  <label>Дата:
+    <input type="date" id="date" required />
+  </label>
+  <label>Описание:
+    <input type="text" id="description" />
+  </label>
+  <button type="submit">Добавить</button>
+</form>
+
+<h2>Фильтры</h2>
+<form id="filterForm">
+  <label>Период:
+    <input type="date" id="fromDate" />
+    <input type="date" id="toDate" />
+  </label>
+  <label>Тип:
+    <select id="filterType">
+      <option value="">Все</option>
+      <option value="income">Доход</option>
+      <option value="expense">Расход</option>
+    </select>
+  </label>
+  <button type="button" id="applyFilters">Применить</button>
+  <button type="button" id="clearFilters">Сбросить</button>
+</form>
+
+<h2>Записи</h2>
+<table id="itemsTable">
+  <thead>
+    <tr>
+      <th data-sort="date">Дата</th>
+      <th data-sort="type">Тип</th>
+      <th data-sort="category">Категория</th>
+      <th data-sort="amount">Сумма</th>
+      <th data-sort="description">Описание</th>
+      <th>Действия</th>
+    </tr>
+  </thead>
+  <tbody></tbody>
+</table>
+
+<button id="refreshBtn">Обновить список</button>
+<button id="downloadCSV">Скачать CSV</button>
+
+<h2>Аналитика</h2>
+<div id="analytics">
+  <button id="getAnalyticsBtn">Получить аналитику за период</button>
+  <div>Сумма: <span id="sumResult"></span></div>
+  <div>Среднее: <span id="avgResult"></span></div>
+  <div>Медиана: <span id="medianResult"></span></div>
+  <div>90-й перцентиль: <span id="percentile90Result"></span></div>
+</div>
+
+<script>
+const apiUrl = 'http://localhost:8080'; // замените на свой адрес API
+let items = [];
+let currentFilters = {};
+
+// Функция для загрузки записей с фильтрами
+async function loadItems() {
+  const params = new URLSearchParams();
+  if (currentFilters.fromDate) params.append('from_date', currentFilters.fromDate);
+  if (currentFilters.toDate) params.append('to_date', currentFilters.toDate);
+  if (currentFilters.type) params.append('type', currentFilters.type);
+  params.append('limit', currentFilters.limit || '10');   // Добавлен параметр limit с дефолтом 10
+  params.append('offset', currentFilters.offset || '0');  // Добавлен параметр offset с дефолтом 0
+
+  try {
+    const response = await fetch(`${apiUrl}/items?${params.toString()}`);
+    if (!response.ok) {
+      alert('Ошибка при загрузке данных');
+      return;
+    }
+    const data = await response.json();
+
+    console.log('Сервер вернул:', data);
+    items = data;
+    renderItems();
+  } catch (err) {
+    alert('Ошибка сети или сервера: ' + err.message);
+  }
+}
+
+// Функция для отображения записей
+function renderItems() {
+  const tbody = document.querySelector('#itemsTable tbody');
+  tbody.innerHTML = '';
+  items.forEach(item => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${new Date(item.date).toLocaleDateString()}</td>
+      <td>${item.type}</td>
+      <td>${item.category}</td>
+      <td>${parseFloat(item.amount).toFixed(2)}</td>
+      <td>${item.description || ''}</td>
+      <td>
+        <button onclick="deleteItem('${item.id}')">Удалить</button>
+      </td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+// Создание новой записи
+async function createItem() {
+  const dateInput = document.getElementById('date').value;
+  const isoDate = new Date(dateInput).toISOString();
+
+  const data = {
+    type: document.getElementById('type').value,
+    amount: parseFloat(document.getElementById('amount').value),
+    category: document.getElementById('category').value,
+    date: isoDate,
+    description: document.getElementById('description').value,
+  };
+
+  try {
+    const res = await fetch(`${apiUrl}/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const errData = await res.text();
+      alert('Ошибка добавления записи: ' + errData);
+      return;
+    }
+    alert('Запись успешно добавлена');
+    document.getElementById('addItemForm').reset();
+    loadItems(); // перезагружаем список записей
+  } catch (err) {
+    alert('Ошибка сети или сервера: ' + err.message);
+  }
+}
+
+// Удаление записи по ID
+async function deleteItem(id) {
+  try {
+    const response = await fetch(`${apiUrl}/items/${id}`, { method: 'DELETE' });
+    if (response.ok) {
+      loadItems();
+    } else {
+      alert('Ошибка при удалении');
+    }
+  } catch (err) {
+    alert('Ошибка сети или сервера при удалении: ' + err.message);
+  }
+}
+
+// Обработка фильтров
+document.getElementById('applyFilters').addEventListener('click', () => {
+  const from = document.getElementById('fromDate').value;
+  const to = document.getElementById('toDate').value;
+  const type = document.getElementById('filterType').value;
+
+  currentFilters = {};
+  if (from) currentFilters.fromDate = from;
+  if (to) currentFilters.toDate = to;
+  if (type) currentFilters.type = type;
+
+  currentFilters.limit = '10';  // Устанавливаем limit по умолчанию при фильтрации
+  currentFilters.offset = '0';  // И offset по умолчанию
+
+  loadItems();
+});
+
+
+document.getElementById('clearFilters').addEventListener('click', () => {
+  currentFilters = {};
+  document.getElementById('filterForm').reset();
+  loadItems();
+});
+
+// Инициализация
+document.addEventListener('DOMContentLoaded', () => {
+  loadItems();
+
+  document.getElementById('addItemForm').addEventListener('submit', e => {
+    e.preventDefault();
+    createItem();
+  });
+
+  document.getElementById('refreshBtn').addEventListener('click', loadItems);
+  document.getElementById('downloadCSV').addEventListener('click', downloadCSV);
+  document.getElementById('getAnalyticsBtn').addEventListener('click', getAnalytics);
+
+  // сортировка таблицы
+  document.querySelectorAll('#itemsTable th[data-sort]').forEach(th => {
+    th.addEventListener('click', () => {
+      const sortField = th.dataset.sort;
+      const descending = th.dataset.desc === 'true';
+      items.sort((a, b) => {
+        let valA = a[sortField];
+        let valB = b[sortField];
+
+        if (sortField === 'date') {
+          valA = new Date(valA).getTime();
+          valB = new Date(valB).getTime();
+        } else if (sortField === 'amount') {
+          valA = parseFloat(valA);
+          valB = parseFloat(valB);
+        } else {
+          valA = valA ? valA.toString().toLowerCase() : '';
+          valB = valB ? valB.toString().toLowerCase() : '';
+        }
+
+        if (valA < valB) return descending ? 1 : -1;
+        if (valA > valB) return descending ? -1 : 1;
+        return 0;
+      });
+      th.dataset.desc = (descending ? 'false' : 'true');
+      renderItems();
+    });
+  });
+});
+
+// Экспорт данных в CSV
+function downloadCSV() {
+  const csvContent = [
+    ['Дата', 'Тип', 'Категория', 'Сумма', 'Описание'],
+    ...items.map(i => [
+      new Date(i.date).toLocaleDateString(),
+      i.type,
+      i.category,
+      parseFloat(i.amount).toFixed(2),
+      i.description || ''
+    ])
+  ].map(e => e.join(',')).join('\n');
+
+  const blob = new Blob([csvContent], { type: 'text/csv' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'data.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// Получение аналитики
+async function getAnalytics() {
+  const params = new URLSearchParams();
+ if (currentFilters.fromDate) params.append('from_date', currentFilters.fromDate);
+if (currentFilters.toDate) params.append('to_date', currentFilters.toDate);
+  if (currentFilters.type) params.append('type', currentFilters.type);
+  try {
+    const response = await fetch(`${apiUrl}/analytics/aggregate?${params.toString()}`);
+    if (!response.ok) {
+      alert('Ошибка при загрузке аналитики');
+      return;
+    }
+    const data = await response.json();
+
+    if (
+      typeof data.sum !== 'number' ||
+      typeof data.avg !== 'number' ||
+      typeof data.median !== 'number' ||
+      (typeof data.percentile_90 !== 'number' && typeof data.percentile_90 !== 'number')
+    ) {
+      alert('Некорректный формат данных от сервера или ошибка');
+      console.log('Полученные данные:', data);
+      return;
+    }
+
+    const percentileValue = data.percentile_90 ?? data.percentile_90 ?? 0;
+
+    document.getElementById('sumResult').textContent = data.sum.toFixed(2);
+    document.getElementById('avgResult').textContent = data.avg.toFixed(2);
+    document.getElementById('medianResult').textContent = data.median.toFixed(2);
+    document.getElementById('percentile90Result').textContent = percentileValue.toFixed(2);
+
+  } catch (err) {
+    alert('Ошибка при получении аналитики: ' + err.message);
+  }
+}
+</script>
+
+</body>
+</html>
